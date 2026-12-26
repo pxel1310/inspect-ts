@@ -4,8 +4,16 @@
 
 # OS and editor files
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
 *.swp
 *.swo
+
+# Logs and merge leftovers
+*.log
+*.orig
 
 # Environment files
 .env

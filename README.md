@@ -19,7 +19,7 @@ Missing, failed, or incomplete engine runs are never reported as clean.
 You need a stable Rust toolchain with Cargo and a Unix-like system. Install from GitHub:
 
 ```bash
-cargo install --git https://github.com/pxel1310/inspect
+cargo install --git https://github.com/pxel1310/inspect-ts
 ```
 
 Or, from the root of a local clone, build the release binary at `target/release/inspect`:
