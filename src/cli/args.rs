@@ -8,7 +8,7 @@ use crate::runner::{all, SingleOptions};
 pub(crate) const HELP: &str = r#"inspect - read-only TypeScript/Node diagnostics with local engines
 
 Usage:
-  inspect --target <DIR> [--engine <tsc|tsrs|eslint|vp-lint|fallow-dupes|fallow-dead-code|fallow-complexity|typos|harper|languagetool>] [--tool <PATH>] [--format <text|json>]
+  inspect --target <DIR> [--engine <tsc|tsrs|eslint|vp-lint|vp-fmt|fallow-dupes|fallow-dead-code|fallow-complexity|typos|harper|languagetool>] [--tool <PATH>] [--format <text|json>]
   inspect --target <DIR> --engine typos --file <REL> [--range <START:END>] --tool <PATH> [--format <text|json>]
   inspect --target <DIR> --engine harper --file <REL> [--range <START:END>] --tool <PATH> [--format <text|json>]
   inspect --target <DIR> --engine languagetool --file <REL> [--range <START:END>] --tool <JAVA> --jar <JAR> [--language <CODE>] [--format <text|json>]
@@ -18,8 +18,8 @@ Usage:
 Options:
   --target <DIR>   Trusted project package or workspace root to inspect
   --engine <NAME>  Local engine: tsc (default), tsrs, eslint, vp-lint,
-                   fallow-dupes, fallow-dead-code, fallow-complexity, typos,
-                   harper, or languagetool
+                   vp-fmt, fallow-dupes, fallow-dead-code, fallow-complexity,
+                   typos, harper, or languagetool
   --tool <PATH>    Absolute trusted executable for Fallow or language engines;
                    for languagetool, the explicit Java executable
   --file <REL>     Target-relative selected input for a language engine
@@ -60,6 +60,10 @@ Engines:
   informational stderr and vp-lint zero-summary/timing output are clean. Exit 1
   is findings only with diagnostic stdout; empty or config/SyntaxError output
   is a failure. Empty vp-lint exit 0 stdout is accepted as clean.
+  vp-fmt runs local vp fmt --check . in each package, from the same binary as
+  vp-lint, and never writes. Each unformatted file is a warning with the rule
+  format. Exit 0 with empty stdout or only the success summary is clean; other
+  exit 0 or 1 output that names no unformatted file is a failure.
   Fallow engines run local fallow dupes, dead-code, or health --complexity with
   --format json --fail-on-issues --no-cache --root . --quiet in each package.
   Reports must be valid UTF-8 JSON of the expected kind with clone_groups,
@@ -110,8 +114,8 @@ Merge:
   failed engines keep 3 and 4. All report files together are at most 64 MiB.
 
 All:
-  --all runs tsc for each package; tsrs never runs. eslint, vp-lint and
-  fallow-dupes, fallow-dead-code, fallow-complexity run where their binary
+  --all runs tsc for each package; tsrs never runs. eslint, vp-lint, vp-fmt,
+  fallow-dupes, fallow-dead-code, and fallow-complexity run where their binary
   resolves, or fallow from <tools>/fallow. For each --file document, typos
   runs always, harper for --language en, and languagetool for --language es
   with system Java and <tools>/languagetool/languagetool-commandline.jar.
@@ -134,8 +138,8 @@ All:
 
 Exit codes:
   0  all inspected packages or the selected language input are clean and complete
-  1  an engine reported type diagnostics, lint findings, Fallow findings,
-     language findings, or partial coverage
+  1  an engine reported type diagnostics, lint findings, formatting findings,
+     Fallow findings, language findings, or partial coverage
   2  usage, target, discovery, or selected-input error
   3  a required local or language engine/tool is missing
   4  an engine failed (spawn error, outside-target binary, invalid report, no
@@ -147,6 +151,7 @@ Examples:
   inspect --target /path/to/workspace --engine tsrs
   inspect --target . --engine eslint
   inspect --target . --engine vp-lint
+  inspect --target . --engine vp-fmt
   inspect --target . --engine fallow-dupes
   inspect --target . --engine fallow-dead-code --tool /opt/fallow
   inspect --target . --engine fallow-complexity
@@ -235,10 +240,10 @@ pub(crate) fn parse(args: impl Iterator<Item = OsString>) -> Result<Invocation, 
             Some("--state") => state = Some(value("--state requires a directory")?),
             Some("--save-baseline") => save_baseline = true,
             Some("--engine") => {
-                let name = value("--engine requires tsc, tsrs, eslint, vp-lint, fallow-dupes, fallow-dead-code, fallow-complexity, typos, harper, or languagetool")?;
+                let name = value("--engine requires tsc, tsrs, eslint, vp-lint, vp-fmt, fallow-dupes, fallow-dead-code, fallow-complexity, typos, harper, or languagetool")?;
                 engine = name.to_str().and_then(Engine::parse).ok_or_else(|| {
                     format!(
-                        "unsupported engine '{}' (expected tsc, tsrs, eslint, vp-lint, fallow-dupes, fallow-dead-code, fallow-complexity, typos, harper, or languagetool)",
+                        "unsupported engine '{}' (expected tsc, tsrs, eslint, vp-lint, vp-fmt, fallow-dupes, fallow-dead-code, fallow-complexity, typos, harper, or languagetool)",
                         name.to_string_lossy()
                     )
                 })?;

@@ -19,10 +19,12 @@
 //   classification (test, source, or unknown), and fallback (null or {reason,
 //   raw} with exact engine text). Location files are target-relative. Column
 //   units are utf16 for tsc, tsrs, eslint, and LanguageTool; byte for Typos;
-//   scalar for Harper; and unknown for vp-lint and Fallow.
+//   scalar for Harper; and unknown for vp-lint, vp-fmt, and Fallow.
 // Engine mappings: tsc and tsrs parse `path(line,column): error TSxxxx: message`;
 // eslint parses file headers with `line:column  severity  message  rule` lines;
-// vp-lint parses `path:line:column severity message (rule)`; Fallow issue arrays
+// vp-lint parses `path:line:column severity message (rule)`;
+// vp-fmt parses one existing file per line as `path` or `path (duration)`, with rule
+// format, message "file is not formatted", and null line and column; Fallow issue arrays
 // default to warning and rule/message duplicate-code/"duplicate code" (dupes),
 // the issue array key in kebab and spaced form (dead-code), or complexity/"complexity finding"
 // (complexity); Typos uses rule typo and the misspelled text as message with
@@ -479,6 +481,96 @@ fn classification_and_finding_order_cover_test_paths() {
                 "test"
             )
         ])
+    );
+}
+
+fn unformatted(package: &str, file: &str, classification: &str) -> Value {
+    support::finding(
+        "vp-fmt",
+        Some(package),
+        "warning",
+        Some("format"),
+        "file is not formatted",
+        support::location(file, None, None, "unknown"),
+        classification,
+    )
+}
+
+#[test]
+fn vp_fmt_reports_each_unformatted_file_relative_to_the_target() {
+    let scratch = Scratch::new();
+    let target = scratch.join("target");
+    write_file(
+        &target.join("package.json"),
+        "{\"workspaces\":[\"apps/*\"]}\n",
+    );
+    make_package(&target.join("apps/api"));
+    install_fake_engine(&target, "", "vp");
+    for file in [
+        "scripts/pool sizing.test.mjs",
+        "deploy/migrate.cjs",
+        ".prettierrc",
+        "src/plain.ts",
+    ] {
+        write_file(&target.join("apps/api").join(file), "{}\n");
+    }
+    let raw = "Checking formatting...\n\nscripts/pool sizing.test.mjs (1.2s)\ndeploy/migrate.cjs (0ms)\n.prettierrc (3ms)\nsrc/plain.ts\n\nFormat issues found in above 4 files. Run without `--check` to fix.\nFinished in 110ms on 2110 files using 14 threads.\n";
+    let args = ["--engine", "vp-fmt", "--format", "json"];
+    let (run, report) = run_report(&scratch, &target, &args, raw, "", 1);
+    assert_eq!((run.code, run.stderr.as_str()), (Some(1), ""));
+    support::assert_single_report(
+        &report,
+        "vp-fmt",
+        "findings",
+        "complete",
+        result(Some("apps/api"), "findings", "complete", Some(1), None),
+        vec![
+            unformatted("apps/api", "apps/api/.prettierrc", "source"),
+            unformatted("apps/api", "apps/api/deploy/migrate.cjs", "source"),
+            unformatted("apps/api", "apps/api/scripts/pool sizing.test.mjs", "test"),
+            unformatted("apps/api", "apps/api/src/plain.ts", "source"),
+        ],
+    );
+}
+
+#[test]
+fn vp_fmt_keeps_unrecognized_lines_and_failed_output_as_fallback() {
+    let scratch = Scratch::new();
+    let target = scratch.join("target");
+    make_package(&target);
+    install_fake_engine(&target, "", "vp");
+    let args = ["--engine", "vp-fmt", "--format", "json"];
+
+    write_file(&target.join("src/a.ts"), "const a = 1\n");
+    write_file(&scratch.join("outside.ts"), "const b = 1\n");
+    let raw = "src/a.ts (0ms)\nunexpected notice\n../outside.ts (0ms)\n";
+    let (run, report) = run_report(&scratch, &target, &args, raw, "", 1);
+    assert_eq!((run.code, run.stderr.as_str()), (Some(1), ""));
+    support::assert_single_report(
+        &report,
+        "vp-fmt",
+        "findings",
+        "unknown",
+        result(Some("."), "findings", "unknown", Some(1), None),
+        vec![
+            fallback_finding("vp-fmt", Some("."), "../outside.ts (0ms)\n"),
+            fallback_finding("vp-fmt", Some("."), "unexpected notice\n"),
+            unformatted(".", "src/a.ts", "source"),
+        ],
+    );
+
+    let raw = "Checking formatting...\n";
+    let (run, report) = run_report(&scratch, &target, &args, raw, "", 1);
+    let error = "engine 'vp-fmt' failed (exit 1)";
+    assert_eq!(run.code, Some(4));
+    assert_eq!(run.stderr, format!("inspect: package '.': {error}\n"));
+    support::assert_single_report(
+        &report,
+        "vp-fmt",
+        "failed",
+        "unknown",
+        result(Some("."), "failed", "unknown", Some(1), Some(error)),
+        vec![fallback_finding("vp-fmt", Some("."), raw)],
     );
 }
 

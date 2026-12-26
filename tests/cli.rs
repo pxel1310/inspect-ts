@@ -14,7 +14,7 @@ static TEST_LOCK: Mutex<()> = Mutex::new(());
 const HELP: &str = r#"inspect - read-only TypeScript/Node diagnostics with local engines
 
 Usage:
-  inspect --target <DIR> [--engine <tsc|tsrs|eslint|vp-lint|fallow-dupes|fallow-dead-code|fallow-complexity|typos|harper|languagetool>] [--tool <PATH>] [--format <text|json>]
+  inspect --target <DIR> [--engine <tsc|tsrs|eslint|vp-lint|vp-fmt|fallow-dupes|fallow-dead-code|fallow-complexity|typos|harper|languagetool>] [--tool <PATH>] [--format <text|json>]
   inspect --target <DIR> --engine typos --file <REL> [--range <START:END>] --tool <PATH> [--format <text|json>]
   inspect --target <DIR> --engine harper --file <REL> [--range <START:END>] --tool <PATH> [--format <text|json>]
   inspect --target <DIR> --engine languagetool --file <REL> [--range <START:END>] --tool <JAVA> --jar <JAR> [--language <CODE>] [--format <text|json>]
@@ -24,8 +24,8 @@ Usage:
 Options:
   --target <DIR>   Trusted project package or workspace root to inspect
   --engine <NAME>  Local engine: tsc (default), tsrs, eslint, vp-lint,
-                   fallow-dupes, fallow-dead-code, fallow-complexity, typos,
-                   harper, or languagetool
+                   vp-fmt, fallow-dupes, fallow-dead-code, fallow-complexity,
+                   typos, harper, or languagetool
   --tool <PATH>    Absolute trusted executable for Fallow or language engines;
                    for languagetool, the explicit Java executable
   --file <REL>     Target-relative selected input for a language engine
@@ -66,6 +66,10 @@ Engines:
   informational stderr and vp-lint zero-summary/timing output are clean. Exit 1
   is findings only with diagnostic stdout; empty or config/SyntaxError output
   is a failure. Empty vp-lint exit 0 stdout is accepted as clean.
+  vp-fmt runs local vp fmt --check . in each package, from the same binary as
+  vp-lint, and never writes. Each unformatted file is a warning with the rule
+  format. Exit 0 with empty stdout or only the success summary is clean; other
+  exit 0 or 1 output that names no unformatted file is a failure.
   Fallow engines run local fallow dupes, dead-code, or health --complexity with
   --format json --fail-on-issues --no-cache --root . --quiet in each package.
   Reports must be valid UTF-8 JSON of the expected kind with clone_groups,
@@ -116,8 +120,8 @@ Merge:
   failed engines keep 3 and 4. All report files together are at most 64 MiB.
 
 All:
-  --all runs tsc for each package; tsrs never runs. eslint, vp-lint and
-  fallow-dupes, fallow-dead-code, fallow-complexity run where their binary
+  --all runs tsc for each package; tsrs never runs. eslint, vp-lint, vp-fmt,
+  fallow-dupes, fallow-dead-code, and fallow-complexity run where their binary
   resolves, or fallow from <tools>/fallow. For each --file document, typos
   runs always, harper for --language en, and languagetool for --language es
   with system Java and <tools>/languagetool/languagetool-commandline.jar.
@@ -140,8 +144,8 @@ All:
 
 Exit codes:
   0  all inspected packages or the selected language input are clean and complete
-  1  an engine reported type diagnostics, lint findings, Fallow findings,
-     language findings, or partial coverage
+  1  an engine reported type diagnostics, lint findings, formatting findings,
+     Fallow findings, language findings, or partial coverage
   2  usage, target, discovery, or selected-input error
   3  a required local or language engine/tool is missing
   4  an engine failed (spawn error, outside-target binary, invalid report, no
@@ -153,6 +157,7 @@ Examples:
   inspect --target /path/to/workspace --engine tsrs
   inspect --target . --engine eslint
   inspect --target . --engine vp-lint
+  inspect --target . --engine vp-fmt
   inspect --target . --engine fallow-dupes
   inspect --target . --engine fallow-dead-code --tool /opt/fallow
   inspect --target . --engine fallow-complexity
@@ -696,7 +701,7 @@ fn usage_and_discovery_errors_are_distinct() {
     assert_eq!(bad_engine.status.code(), Some(2));
     assert_eq!(
         String::from_utf8(bad_engine.stderr).unwrap(),
-        "inspect: unsupported engine 'other' (expected tsc, tsrs, eslint, vp-lint, fallow-dupes, fallow-dead-code, fallow-complexity, typos, harper, or languagetool)\n"
+        "inspect: unsupported engine 'other' (expected tsc, tsrs, eslint, vp-lint, vp-fmt, fallow-dupes, fallow-dead-code, fallow-complexity, typos, harper, or languagetool)\n"
     );
 
     let unknown = Command::new(env!("CARGO_BIN_EXE_inspect"))
@@ -1592,6 +1597,224 @@ fn lint_missing_and_failed_engines_are_distinct_and_contained() {
     assert!(escaped.invocations.is_empty());
 }
 
+const VP_FMT_NOTE: &str = "note: You are running `vp fmt` as a Vite+ built-in command.\n";
+
+#[test]
+fn vp_fmt_runs_only_the_read_only_check_per_package() {
+    let scratch = Scratch::new();
+    let target = scratch.join("workspace");
+    write_file(
+        &target.join("package.json"),
+        "{\"workspaces\":[\"apps/*\"]}\n",
+    );
+    make_package(&target.join("apps/one"));
+    make_package(&target.join("apps/two"));
+    install_engine(&target, "", "vp");
+
+    let run = run_inspect(&scratch, &target, &["--engine", "vp-fmt"], "", "", 0);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "apps/one [vp-fmt]: clean\napps/two [vp-fmt]: clean\n"
+    );
+    assert_eq!(run.stderr, "");
+    let canonical = fs::canonicalize(&target).unwrap();
+    let expected: Vec<Invocation> = ["apps/one", "apps/two"]
+        .iter()
+        .map(|package| Invocation {
+            cwd: canonical.join(package).to_string_lossy().into_owned(),
+            args: vec!["fmt".to_string(), "--check".to_string(), ".".to_string()],
+        })
+        .collect();
+    assert_eq!(run.invocations, expected);
+}
+
+#[test]
+fn vp_fmt_success_summary_and_informational_stderr_are_clean() {
+    let scratch = Scratch::new();
+    let target = scratch.join("target");
+    make_package(&target);
+    install_engine(&target, "", "vp");
+    for stdout in [
+        "",
+        "Checking formatting...\n\nAll matched files use the correct format.\nFinished in 109ms on 376 files using 14 threads.\n",
+        "Checking formatting...\n\n\u{1b}[32mAll matched files use the correct format.\u{1b}[0m\nFinished in 1.2s on 1 file using 1 thread.\n",
+    ] {
+        let run = run_inspect(
+            &scratch,
+            &target,
+            &["--engine", "vp-fmt"],
+            stdout,
+            VP_FMT_NOTE,
+            0,
+        );
+        assert_eq!(run.code, Some(0), "stdout {stdout:?}: {}", run.stderr);
+        assert_eq!(run.stdout, format!(". [vp-fmt]: clean\n{stdout}"));
+        assert_eq!(run.stderr, VP_FMT_NOTE, "stdout {stdout:?}");
+    }
+}
+
+#[test]
+fn vp_fmt_unformatted_files_are_findings_at_exit_zero_or_one() {
+    let scratch = Scratch::new();
+    let target = scratch.join("target");
+    make_package(&target);
+    install_engine(&target, "", "vp");
+    write_file(&target.join("src/a.ts"), "const a = 1\n");
+    let stdout = "Checking formatting...\n\nsrc/a.ts (0ms)\n\nFormat issues found in above 1 file. Run without `--check` to fix.\nFinished in 110ms on 2 files using 14 threads.\n";
+    for exit in [0, 1] {
+        let run = run_inspect(
+            &scratch,
+            &target,
+            &["--engine", "vp-fmt"],
+            stdout,
+            VP_FMT_NOTE,
+            exit,
+        );
+        assert_eq!(run.code, Some(1), "exit {exit}: {}", run.stderr);
+        assert_eq!(
+            run.stdout,
+            format!(". [vp-fmt]: findings (exit {exit})\n{stdout}")
+        );
+        assert_eq!(run.stderr, VP_FMT_NOTE, "exit {exit}");
+    }
+}
+
+#[test]
+fn vp_fmt_output_without_unformatted_files_is_a_failure() {
+    let scratch = Scratch::new();
+    let target = scratch.join("target");
+    make_package(&target);
+
+    let missing = run_inspect(&scratch, &target, &["--engine", "vp-fmt"], "", "", 0);
+    assert_eq!(missing.code, Some(3), "{}", missing.stderr);
+    assert_eq!(missing.stdout, "");
+    assert_eq!(
+        missing.stderr,
+        "inspect: package '.': missing local engine 'vp' under target root\n"
+    );
+    assert!(missing.invocations.is_empty());
+
+    install_engine(&target, "", "vp");
+    write_file(&target.join("src/a.ts"), "const a = 1\n");
+    let clean = "Checking formatting...\n\nAll matched files use the correct format.\nFinished in 1ms on 1 file using 1 thread.\n";
+    let files = "Checking formatting...\n\nsrc/a.ts (0ms)\n";
+    let cases = [
+        ("", "", 1),
+        ("", "Failed to load configuration file.\n", 1),
+        ("Checking formatting...\n", "", 1),
+        ("Invalid option in vite.config.ts\n", "", 1),
+        (clean, "", 1),
+        (files, "Error: worker crashed\n", 1),
+        (files, "", 2),
+        ("", "unknown option\n", 2),
+        ("Checking formatting...\n", "", 0),
+        ("unexpected output\n", "", 0),
+        (clean, "Error: worker crashed\n", 0),
+    ];
+    for (stdout, stderr, exit) in cases {
+        let case = format!("stdout {stdout:?} stderr {stderr:?} exit {exit}");
+        let run = run_inspect(
+            &scratch,
+            &target,
+            &["--engine", "vp-fmt"],
+            stdout,
+            stderr,
+            exit,
+        );
+        assert_eq!(run.code, Some(4), "{case}");
+        assert_eq!(run.stdout, stdout, "{case}");
+        assert_eq!(
+            run.stderr,
+            format!("inspect: package '.': engine 'vp-fmt' failed (exit {exit})\n{stderr}"),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn vp_fmt_rejects_configuration_failures() {
+    let scratch = Scratch::new();
+    let target = scratch.join("target");
+    make_package(&target);
+    install_engine(&target, "", "vp");
+    write_file(&target.join("a.ts"), "const a = 1\n");
+    for (stdout, stderr, exit) in [
+        ("", "Failed to load configuration file.\n", 0),
+        ("a.ts\n", "Failed to load configuration file.\n", 1),
+        ("Failed to load configuration (12ms)\n", "", 1),
+    ] {
+        let case = format!("stdout {stdout:?} stderr {stderr:?} exit {exit}");
+        let run = run_inspect(
+            &scratch,
+            &target,
+            &["--engine", "vp-fmt"],
+            stdout,
+            stderr,
+            exit,
+        );
+        assert_eq!(run.code, Some(4), "{case}");
+        assert_eq!(run.stdout, stdout, "{case}");
+        assert_eq!(
+            run.stderr,
+            format!("inspect: package '.': engine 'vp-fmt' failed (exit {exit})\n{stderr}"),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn vp_fmt_matches_whole_failure_words_on_stderr() {
+    let scratch = Scratch::new();
+    let target = scratch.join("target");
+    make_package(&target);
+    install_engine(&target, "", "vp");
+    let summary = "Checking formatting...\n\nAll matched files use the correct format.\nFinished in 1ms on 1 file using 1 thread.\n";
+    let args = ["--engine", "vp-fmt"];
+    let info = "info: cache invalidated\ninfo: failover disabled\n";
+    for stdout in ["", summary] {
+        let run = run_inspect(&scratch, &target, &args, stdout, info, 0);
+        assert_eq!(run.code, Some(0), "stdout {stdout:?}: {}", run.stderr);
+        assert_eq!(run.stdout, format!(". [vp-fmt]: clean\n{stdout}"));
+        assert_eq!(run.stderr, info, "stdout {stdout:?}");
+    }
+    for stderr in [
+        "invalid config\n",
+        "vp: cannot read vite.config.ts\n",
+        "Can't open file\n",
+        "Config file not found.\n",
+        "Request timed out\n",
+        "Uncaught AggregateError: load\n",
+    ] {
+        let run = run_inspect(&scratch, &target, &args, summary, stderr, 0);
+        assert_eq!(run.code, Some(4), "{stderr:?}");
+        assert_eq!(run.stdout, summary, "{stderr:?}");
+        assert_eq!(
+            run.stderr,
+            format!("inspect: package '.': engine 'vp-fmt' failed (exit 0)\n{stderr}")
+        );
+    }
+}
+
+#[test]
+fn vp_fmt_accepts_existing_files_without_durations() {
+    let scratch = Scratch::new();
+    let target = scratch.join("target");
+    make_package(&target);
+    install_engine(&target, "", "vp");
+    for name in ["my file.ts", ".prettierrc"] {
+        write_file(&target.join(name), "{}\n");
+        let stdout = format!("{name}\n");
+        let run = run_inspect(&scratch, &target, &["--engine", "vp-fmt"], &stdout, "", 1);
+        assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
+        assert_eq!(
+            run.stdout,
+            format!(". [vp-fmt]: findings (exit 1)\n{stdout}")
+        );
+        assert_eq!(run.stderr, "", "{name}");
+    }
+}
+
 #[test]
 fn fallow_engines_pass_native_json_flags_and_forward_clean_output() {
     let scratch = Scratch::new();
@@ -2185,7 +2408,7 @@ fn fallow_tool_requires_absolute_path_and_fallow_engine() {
     );
     assert!(relative.invocations.is_empty());
 
-    for engine in ["tsc", "tsrs", "eslint", "vp-lint"] {
+    for engine in ["tsc", "tsrs", "eslint", "vp-lint", "vp-fmt"] {
         let rejected = run_inspect(
             &scratch,
             &target,
@@ -2253,9 +2476,10 @@ fn readme_documents_usage_conventions_and_trust_boundary() {
         "--incremental --tsBuildInfoFile",
         "`tsc` exit 0 is clean, exit 1 is diagnostics, and exit 2 is diagnostics when stdout or stderr contains TS diagnostics",
         "system temporary directory",
-        "--engine <tsc|tsrs|eslint|vp-lint|fallow-dupes|fallow-dead-code|fallow-complexity>",
+        "--engine <tsc|tsrs|eslint|vp-lint|vp-fmt|fallow-dupes|fallow-dead-code|fallow-complexity>",
         "eslint .",
         "vp lint .",
+        "vp fmt --check .",
         "fallow dupes",
         "fallow dead-code",
         "fallow health --complexity",

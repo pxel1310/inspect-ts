@@ -21,6 +21,7 @@ pub(crate) enum Engine {
     Tsrs,
     Eslint,
     VpLint,
+    VpFmt,
     FallowDupes,
     FallowDeadCode,
     FallowComplexity,
@@ -40,6 +41,7 @@ impl Engine {
             Engine::Tsrs => "tsrs",
             Engine::Eslint => "eslint",
             Engine::VpLint => "vp-lint",
+            Engine::VpFmt => "vp-fmt",
             Engine::FallowDupes => "fallow-dupes",
             Engine::FallowDeadCode => "fallow-dead-code",
             Engine::FallowComplexity => "fallow-complexity",
@@ -51,7 +53,7 @@ impl Engine {
 
     pub(crate) fn binary(self) -> &'static str {
         match self {
-            Engine::VpLint => "vp",
+            Engine::VpLint | Engine::VpFmt => "vp",
             Engine::FallowDupes | Engine::FallowDeadCode | Engine::FallowComplexity => "fallow",
             other => other.name(),
         }
@@ -69,11 +71,12 @@ impl Engine {
     }
 }
 
-pub(crate) const ENGINES: [Engine; 10] = [
+pub(crate) const ENGINES: [Engine; 11] = [
     Engine::Tsc,
     Engine::Tsrs,
     Engine::Eslint,
     Engine::VpLint,
+    Engine::VpFmt,
     Engine::FallowDupes,
     Engine::FallowDeadCode,
     Engine::FallowComplexity,
@@ -144,7 +147,7 @@ pub(crate) fn run_package_engine(
 ) -> AdapterOutcome {
     let mut outcome = match engine {
         Engine::Tsc | Engine::Tsrs => types::run(root, package, binary, engine),
-        Engine::Eslint | Engine::VpLint => lint::run(root, package, binary, engine),
+        Engine::Eslint | Engine::VpLint | Engine::VpFmt => lint::run(root, package, binary, engine),
         Engine::FallowDupes | Engine::FallowDeadCode | Engine::FallowComplexity => {
             fallow::run(root, package, binary, engine)
         }

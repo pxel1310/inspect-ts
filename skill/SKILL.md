@@ -1,6 +1,6 @@
 ---
 name: inspect
-description: "Trigger: /inspect, inspect or audit a TS/Node project, types, lint, duplicates, dead code, complexity, typos, grammar. Run a read-only inspection and explain the results."
+description: "Trigger: /inspect, inspect or audit a TS/Node project, types, lint, formatting, duplicates, dead code, complexity, typos, grammar. Run a read-only inspection and explain the results."
 license: Apache-2.0
 metadata:
   author: "pxel1310"
@@ -9,7 +9,7 @@ metadata:
 
 ## Activation Contract
 
-Use to audit a local TypeScript/Node project for types, lint, duplicates, dead code, complexity, or prose. Do not use to fix findings.
+Use to audit a local TypeScript/Node project for types, lint, formatting, duplicates, dead code, complexity, or prose. Do not use to fix findings.
 
 ## Hard Rules
 
@@ -57,7 +57,7 @@ Reply in the user's language with:
 
 - Target, documents, exit code, state, and coverage.
 - `Incomplete` results (JSON `inputs[].results`) first, with their cause.
-- Findings by severity, source before tests, with `file:line`, engine, and rule. State the total when you show a subset.
+- Findings by severity, source before tests, with `file:line`, engine, and rule. `vp-fmt` findings name an unformatted file and have no line. State the total when you show a subset.
 - `Not run` (JSON `not_run`) engines and reasons. They do not change the exit code.
 - Baseline: `new`, `existing`, and `unbaselined` findings; `resolved` and `unverified` baseline items; `Baseline incomplete` entries. If none is saved, say so.
 - Suggested next steps, without applying them.

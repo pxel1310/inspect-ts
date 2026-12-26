@@ -100,7 +100,11 @@ pub(crate) fn run(root: &Path, options: Options, engines: &[&str]) -> Result<i32
         &mut reports,
         &mut not_run,
     );
-    for (engine, dependency) in [(Engine::Eslint, "eslint"), (Engine::VpLint, "vite-plus")] {
+    for (engine, dependency) in [
+        (Engine::Eslint, "eslint"),
+        (Engine::VpLint, "vite-plus"),
+        (Engine::VpFmt, "vite-plus"),
+    ] {
         run_package_engines(
             engine,
             root,

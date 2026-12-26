@@ -1,5 +1,6 @@
 //! Parses engine output into normalized findings.
 
+use std::fs;
 use std::path::Path;
 
 use serde_json::Value;
@@ -525,6 +526,75 @@ fn parse_vp_issue(line: &str) -> Option<(Diagnostic, &str, u64, u64)> {
         message: message.to_string(),
     };
     Some((diagnostic, file, line_number, column))
+}
+
+/// Parses `vp fmt --check` output, which names one unformatted file per line.
+///
+/// Reads file metadata under `root`, which must be canonical.
+pub fn parse_vp_fmt_findings(
+    engine: &str,
+    root: &Path,
+    package: &str,
+    stdout: &[u8],
+) -> (Vec<Finding>, bool) {
+    let mut out = Collector::new(engine, root, package);
+    for (raw, plain) in plain_lines(&String::from_utf8_lossy(stdout)) {
+        let line = plain.trim();
+        if line.is_empty() || is_vp_fmt_progress_line(line) || is_vp_fmt_issue_summary(line) {
+            continue;
+        }
+        match parse_vp_fmt_file(&out, line) {
+            Some(file) => out.accept(
+                Diagnostic {
+                    severity: "warning".to_string(),
+                    rule: Some("format".to_string()),
+                    message: "file is not formatted".to_string(),
+                },
+                Location {
+                    file,
+                    line: None,
+                    column: None,
+                    column_unit: "unknown",
+                },
+            ),
+            None => out.keep(raw),
+        }
+    }
+    out.finish()
+}
+
+/// Reads the file of a `<path>` or `<path> (<duration>)` line.
+///
+/// Error messages can have the same shape, so only a file that exists inside
+/// the target is accepted.
+fn parse_vp_fmt_file(out: &Collector, line: &str) -> Option<String> {
+    let timed = line
+        .strip_suffix("s)")
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .filter(|(_, duration)| {
+            let number = duration.strip_suffix('m').unwrap_or(duration);
+            number.starts_with(|ch: char| ch.is_ascii_digit()) && number.parse::<f64>().is_ok()
+        })
+        .map(|(path, _)| path);
+    timed.into_iter().chain([line]).find_map(|path| {
+        let file = out.resolve(path)?;
+        let resolved = fs::canonicalize(out.root.join(&file)).ok()?;
+        (resolved.starts_with(out.root) && resolved.is_file()).then_some(file)
+    })
+}
+
+fn is_vp_fmt_issue_summary(line: &str) -> bool {
+    line.strip_prefix("Format issues found in above ")
+        .and_then(|rest| strip_count(rest, "file"))
+        == Some(". Run without `--check` to fix.")
+}
+
+pub(crate) fn is_vp_fmt_clean_summary(line: &str) -> bool {
+    line == "All matched files use the correct format."
+}
+
+pub(crate) fn is_vp_fmt_progress_line(line: &str) -> bool {
+    line == "Checking formatting..." || is_vp_timing_line(line)
 }
 
 pub struct FallowEntries {

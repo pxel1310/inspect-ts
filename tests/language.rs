@@ -194,7 +194,7 @@ fn help_and_readme_cover_language_adapters() {
     assert_eq!(output.status.code(), Some(0));
     let help = String::from_utf8(output.stdout).unwrap();
     for needle in [
-        "--engine <tsc|tsrs|eslint|vp-lint|fallow-dupes|fallow-dead-code|fallow-complexity|typos|harper|languagetool>",
+        "--engine <tsc|tsrs|eslint|vp-lint|vp-fmt|fallow-dupes|fallow-dead-code|fallow-complexity|typos|harper|languagetool>",
         "--file <REL>",
         "--range <START:END>",
         "--jar <PATH>",

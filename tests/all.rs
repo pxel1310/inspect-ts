@@ -63,9 +63,9 @@
 //     `-p tsconfig.json --noEmit --pretty false --incremental --tsBuildInfoFile
 //     <temp path outside target>`; missing tsc is missing (exit 3).
 //   tsrs never runs and is not an --all engine.
-//   eslint local .bin with `.`; vp-lint local .bin/vp with `lint .`. eslint and
-//     vp-lint run only for packages where their binary resolves; other packages
-//     are not_run.
+//   eslint local .bin with `.`; vp-lint local .bin/vp with `lint .`; vp-fmt
+//     the same binary with `fmt --check .`. These run only for packages where
+//     their binary resolves; other packages are not_run.
 //   fallow-dupes/dead-code/complexity use `<tools>/fallow` when that path exists
 //     as a file, even when not executable; otherwise local `.bin/fallow` up to
 //     the target. A directory at `<tools>/fallow` or another `<tools>` entry is
@@ -367,7 +367,7 @@ fn not_run_entries_appear_in_json_and_text_without_changing_exit() {
         &target.join("node_modules/.bin/tsc"),
         &fixed_script("", "", 0, false),
     );
-    let expected_not_run: Value = serde_json::from_str(r#"[{"engine":"eslint","package":".","file":null,"reason":"binary not found"},{"engine":"fallow-complexity","package":".","file":null,"reason":"binary not found"},{"engine":"fallow-dead-code","package":".","file":null,"reason":"binary not found"},{"engine":"fallow-dupes","package":".","file":null,"reason":"binary not found"},{"engine":"harper","package":null,"file":null,"reason":"no document selected"},{"engine":"languagetool","package":null,"file":null,"reason":"no document selected"},{"engine":"typos","package":null,"file":null,"reason":"no document selected"},{"engine":"vp-lint","package":".","file":null,"reason":"binary not found"}]"#).unwrap();
+    let expected_not_run: Value = serde_json::from_str(r#"[{"engine":"eslint","package":".","file":null,"reason":"binary not found"},{"engine":"fallow-complexity","package":".","file":null,"reason":"binary not found"},{"engine":"fallow-dead-code","package":".","file":null,"reason":"binary not found"},{"engine":"fallow-dupes","package":".","file":null,"reason":"binary not found"},{"engine":"harper","package":null,"file":null,"reason":"no document selected"},{"engine":"languagetool","package":null,"file":null,"reason":"no document selected"},{"engine":"typos","package":null,"file":null,"reason":"no document selected"},{"engine":"vp-fmt","package":".","file":null,"reason":"binary not found"},{"engine":"vp-lint","package":".","file":null,"reason":"binary not found"}]"#).unwrap();
     let json_run = run_inspect_envs(&target, &["--all", "--format", "json"], &[]);
     assert_eq!((json_run.code, json_run.stderr.as_str()), (Some(0), ""));
     let document = parse_document(&json_run);
@@ -382,7 +382,7 @@ fn not_run_entries_appear_in_json_and_text_without_changing_exit() {
     assert_eq!((text_run.code, text_run.stderr.as_str()), (Some(0), ""));
     assert_eq!(
         text_run.stdout,
-        b"Not run:\n  eslint [.]: binary not found\n  fallow-complexity [.]: binary not found\n  fallow-dead-code [.]: binary not found\n  fallow-dupes [.]: binary not found\n  harper: no document selected\n  languagetool: no document selected\n  typos: no document selected\n  vp-lint [.]: binary not found\nTotal: 0 findings (0 error, 0 warning, 0 info, 0 unknown); state clean, coverage complete\n"
+        b"Not run:\n  eslint [.]: binary not found\n  fallow-complexity [.]: binary not found\n  fallow-dead-code [.]: binary not found\n  fallow-dupes [.]: binary not found\n  harper: no document selected\n  languagetool: no document selected\n  typos: no document selected\n  vp-fmt [.]: binary not found\n  vp-lint [.]: binary not found\nTotal: 0 findings (0 error, 0 warning, 0 info, 0 unknown); state clean, coverage complete\n"
     );
 }
 
@@ -447,6 +447,7 @@ fn all_runs_expected_engines_with_arguments_cwd_and_language_documents() {
     assert!(!Path::new(&args[7]).starts_with(fs::canonicalize(&target).unwrap()));
     ac(&bin.join("eslint"), &["."]);
     ac(&bin.join("vp"), &["lint", "."]);
+    ac(&bin.join("vp"), &["fmt", "--check", "."]);
     for head in ["dupes", "dead-code", "health --complexity"] {
         let line = format!("{head} --format json --fail-on-issues --no-cache --root . --quiet");
         ac(&bin.join("fallow"), &split_args(&line));
@@ -579,7 +580,7 @@ fn java_uses_path_when_home_is_empty_and_other_engines_never_use_path() {
         .iter()
         .map(|e| e["engine"].as_str().unwrap())
         .collect();
-    for expected in ["eslint", "vp-lint", "fallow-dupes", "harper"] {
+    for expected in ["eslint", "vp-lint", "vp-fmt", "fallow-dupes", "harper"] {
         assert!(names.contains(&expected), "{expected} missing in {names:?}");
     }
     assert!(!names.contains(&"typos"), "{names:?}");
@@ -769,7 +770,7 @@ fn package_declarations_make_unresolved_engines_missing_exit_three() {
     assert_eq!(text.code, Some(3));
     let rendered = text_of(&text);
     assert!(rendered.starts_with(
-        "Not run:\n  fallow-complexity [.]: binary not found\n  fallow-dead-code [.]: binary not found\n  fallow-dupes [.]: binary not found\n  harper: no document selected\n  languagetool: no document selected\n  typos: no document selected\n  vp-lint [.]: binary not found\nIncomplete:\n  eslint [.]: missing, coverage unknown: missing local engine 'eslint' under target root\n"
+        "Not run:\n  fallow-complexity [.]: binary not found\n  fallow-dead-code [.]: binary not found\n  fallow-dupes [.]: binary not found\n  harper: no document selected\n  languagetool: no document selected\n  typos: no document selected\n  vp-fmt [.]: binary not found\n  vp-lint [.]: binary not found\nIncomplete:\n  eslint [.]: missing, coverage unknown: missing local engine 'eslint' under target root\n"
     ), "{rendered}");
 
     // A resolvable declared eslint is not missing.
@@ -1001,7 +1002,7 @@ fn failed_and_missing_engines_do_not_stop_others_and_worst_exit_wins() {
     write_script(&bin.join("tsc"), &fixed_script("", "tsc fatal\n", 2, false));
     write_script(
         &bin.join("vp"),
-        &fixed_script("src/a.ts:1:1 warning W (rule-a)\n", "", 1, false),
+        "#!/bin/sh\n[ \"$1\" = fmt ] && exit 0\nprintf 'src/a.ts:1:1 warning W (rule-a)\\n'\nexit 1\n",
     );
     write_script(&bin.join("fallow"), &fallow_script());
     let run = run_inspect_envs(&target, &["--all", "--format", "json"], &[]);
@@ -1043,6 +1044,36 @@ fn failed_and_missing_engines_do_not_stop_others_and_worst_exit_wins() {
             "inspect: package '.': missing local engine 'eslint' under target root",
             "tsc fatal",
         ]
+    );
+}
+
+#[test]
+fn vp_fmt_findings_are_merged_and_compared_with_a_baseline() {
+    let (_scratch, target, state) = baseline_fixture(&fixed_script("", "", 0, false));
+    write_file(&target.join("src/a.ts"), "const a = 1\n");
+    write_script(
+        &target.join("node_modules/.bin/vp"),
+        "#!/bin/sh\n[ \"$1\" = fmt ] || exit 0\nprintf 'Checking formatting...\\n\\nsrc/a.ts (0ms)\\n'\nexit 1\n",
+    );
+    let run = run_inspect_envs(&target, &["--all", "--format", "json"], &[]);
+    assert_run(&run, 1);
+    let document = parse_document(&run);
+    assert_eq!(document["coverage"], json!("complete"));
+    let findings = document["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{document}");
+    assert_eq!(findings[0]["engines"], json!(["vp-fmt"]));
+    assert_eq!(findings[0]["rule"], json!("format"));
+    assert_eq!(
+        findings[0]["location"],
+        json!({"file": "src/a.ts", "line": null, "column": null, "column_unit": "unknown"})
+    );
+
+    assert_run(&run_state(&target, &state, true, "json", &[]), 0);
+    let compared = run_state(&target, &state, false, "json", &[]);
+    assert_run(&compared, 0);
+    assert_eq!(
+        parse_document(&compared)["findings"][0]["status"],
+        json!("existing")
     );
 }
 
@@ -3785,7 +3816,7 @@ fn changed_document_symlink_to_inside_file_fails_its_language_results() {
         } else {
             let rendered = String::from_utf8_lossy(&run.stdout);
             let expected_text = format!(
-                "Not run:\n  eslint [.]: binary not found\n  fallow-complexity [.]: binary not found\n  fallow-dead-code [.]: binary not found\n  fallow-dupes [.]: binary not found\n  languagetool: no document selected\n  vp-lint [.]: binary not found\nIncomplete:\n  harper [docs/a.md]: failed, coverage unknown: {error}\n  typos [docs/a.md]: failed, coverage unknown: {error}\nTotal: 0 findings (0 error, 0 warning, 0 info, 0 unknown); state failed, coverage unknown\n"
+                "Not run:\n  eslint [.]: binary not found\n  fallow-complexity [.]: binary not found\n  fallow-dead-code [.]: binary not found\n  fallow-dupes [.]: binary not found\n  languagetool: no document selected\n  vp-fmt [.]: binary not found\n  vp-lint [.]: binary not found\nIncomplete:\n  harper [docs/a.md]: failed, coverage unknown: {error}\n  typos [docs/a.md]: failed, coverage unknown: {error}\nTotal: 0 findings (0 error, 0 warning, 0 info, 0 unknown); state failed, coverage unknown\n"
             );
             if rendered != expected_text {
                 mismatches.push(format!(
@@ -3991,7 +4022,7 @@ fn incomplete_package_engines_are_listed_alphabetically() {
     assert_eq!(run.code, Some(3), "{}", run.stderr);
     assert_eq!(
         text_of(&run),
-        "Not run:\n  fallow-complexity [.]: binary not found\n  fallow-dead-code [.]: binary not found\n  fallow-dupes [.]: binary not found\n  harper: no document selected\n  languagetool: no document selected\n  typos: no document selected\n  vp-lint [.]: binary not found\nIncomplete:\n  eslint [.]: missing, coverage unknown: missing local engine 'eslint' under target root\n  tsc [.]: missing, coverage unknown: missing local engine 'tsc' under target root\nTotal: 0 findings (0 error, 0 warning, 0 info, 0 unknown); state missing, coverage unknown\n"
+        "Not run:\n  fallow-complexity [.]: binary not found\n  fallow-dead-code [.]: binary not found\n  fallow-dupes [.]: binary not found\n  harper: no document selected\n  languagetool: no document selected\n  typos: no document selected\n  vp-fmt [.]: binary not found\n  vp-lint [.]: binary not found\nIncomplete:\n  eslint [.]: missing, coverage unknown: missing local engine 'eslint' under target root\n  tsc [.]: missing, coverage unknown: missing local engine 'tsc' under target root\nTotal: 0 findings (0 error, 0 warning, 0 info, 0 unknown); state missing, coverage unknown\n"
     );
 }
 
@@ -4178,6 +4209,11 @@ fn declarations_in_all_dependency_sections_are_missing() {
             (
                 "vite-plus",
                 "vp-lint",
+                "missing local engine 'vp' under target root",
+            ),
+            (
+                "vite-plus",
+                "vp-fmt",
                 "missing local engine 'vp' under target root",
             ),
         ] {
