@@ -941,6 +941,117 @@ fn pnpm_nested_packages_key_does_not_shadow_top_level() {
 }
 
 #[test]
+fn pnpm_settings_without_packages_key_do_not_declare_members() {
+    let scratch = Scratch::new();
+    let settings = "# install settings\nallowBuilds:\n  esbuild: true\noverrides:\n  packages: 1.0.0\nonlyBuiltDependencies:\n  - esbuild\ncatalogs:\n  react18:\n    react: ^18.0.0\n";
+    for (case, yaml, manifest, member, expected) in [
+        ("settings", settings, "{}\n", ".", ". [tsc]: clean\n"),
+        (
+            "comments",
+            "# no settings\n",
+            "{}\n",
+            ".",
+            ". [tsc]: clean\n",
+        ),
+        ("empty", "", "{}\n", ".", ". [tsc]: clean\n"),
+        (
+            "package-json-members",
+            settings,
+            "{\"workspaces\":[\"apps/*\"]}\n",
+            "apps/api",
+            "apps/api [tsc]: clean\n",
+        ),
+    ] {
+        let target = scratch.join(case);
+        make_package(&target);
+        write_file(&target.join("package.json"), manifest);
+        write_file(&target.join("pnpm-workspace.yaml"), yaml);
+        make_package(&target.join("apps/api"));
+        install_engine(&target, "", "tsc");
+
+        let run = run_inspect(&scratch, &target, &[], "", "", 0);
+        assert_eq!(run.stderr, "", "case {case}");
+        assert_eq!(run.stdout, expected, "case {case}");
+        assert_eq!(run.code, Some(0), "case {case}");
+        assert_eq!(run.invocations.len(), 1, "case {case}");
+        assert_eq!(
+            Path::new(&run.invocations[0].cwd),
+            fs::canonicalize(target.join(member)).unwrap(),
+            "case {case}"
+        );
+    }
+}
+
+#[test]
+fn pnpm_quoted_or_spaced_packages_key_declares_members() {
+    let scratch = Scratch::new();
+    for (case, key) in [
+        ("double-quoted", "\"packages\":"),
+        ("single-quoted", "'packages':"),
+        ("spaced", "packages :"),
+    ] {
+        let target = scratch.join(case);
+        make_package(&target);
+        write_file(
+            &target.join("pnpm-workspace.yaml"),
+            &format!("{key}\n  - 'apps/*'\n"),
+        );
+        make_package(&target.join("apps/api"));
+        install_engine(&target, "", "tsc");
+
+        let run = run_inspect(&scratch, &target, &[], "", "", 0);
+        assert_eq!(run.stderr, "", "case {case}");
+        assert_eq!(run.stdout, "apps/api [tsc]: clean\n", "case {case}");
+        assert_eq!(run.code, Some(0), "case {case}");
+        assert_eq!(run.invocations.len(), 1, "case {case}");
+    }
+}
+
+#[test]
+fn pnpm_empty_or_malformed_packages_key_is_rejected() {
+    let scratch = Scratch::new();
+    let no_packages =
+        "no inspectable packages found under target (need package.json and tsconfig.json)";
+    for (case, yaml, reason) in [
+        ("empty", "packages:\n", None),
+        (
+            "empty-before-settings",
+            "packages:\nallowBuilds:\n  esbuild: true\n",
+            None,
+        ),
+        (
+            "inline",
+            "packages: ['apps/*']\n",
+            Some("line 1: only a block list is supported"),
+        ),
+        (
+            "mapping",
+            "packages:\n  apps: true\n",
+            Some("line 2: expected a list item"),
+        ),
+    ] {
+        let target = scratch.join(case);
+        make_package(&target);
+        let pnpm_workspace = target.join("pnpm-workspace.yaml");
+        write_file(&pnpm_workspace, yaml);
+        install_engine(&target, "", "tsc");
+
+        let run = run_inspect(&scratch, &target, &[], "", "", 0);
+        let expected = match reason {
+            None => format!("inspect: {no_packages}\n"),
+            Some(reason) => format!(
+                "inspect: invalid '{}' {reason}\n",
+                fs::canonicalize(&pnpm_workspace).unwrap().display()
+            ),
+        };
+        assert_eq!(run.stderr, expected, "case {case}");
+        assert_eq!(run.stdout, "", "case {case}");
+        assert_eq!(run.code, Some(2), "case {case}");
+        assert!(run.invocations.is_empty(), "case {case}");
+    }
+}
+
+#[test]
 fn escaping_manifest_symlinks_are_rejected() {
     let scratch = Scratch::new();
     let outside = scratch.join("outside.json");

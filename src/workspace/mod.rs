@@ -394,10 +394,12 @@ fn workspace_patterns(root: &Path) -> Result<Option<Vec<String>>, String> {
     if let Some(resolved_pnpm_workspace) =
         validated_file(root, &pnpm_workspace, "pnpm-workspace.yaml")?
     {
-        declared = true;
         let text = fs::read_to_string(&resolved_pnpm_workspace)
             .map_err(|error| format!("cannot read '{}': {error}", pnpm_workspace.display()))?;
-        patterns.extend(parse_pnpm_packages(&text, &pnpm_workspace)?);
+        if let Some(packages) = parse_pnpm_packages(&text, &pnpm_workspace)? {
+            declared = true;
+            patterns.extend(packages);
+        }
     }
 
     Ok(declared.then_some(patterns))
@@ -422,7 +424,8 @@ fn extend_string_array(
     Ok(())
 }
 
-fn parse_pnpm_packages(text: &str, path: &Path) -> Result<Vec<String>, String> {
+/// Returns the `packages` patterns, or `None` when the file has no top-level `packages` key.
+fn parse_pnpm_packages(text: &str, path: &Path) -> Result<Option<Vec<String>>, String> {
     let mut patterns = Vec::new();
     let mut in_packages = false;
     let mut found_packages = false;
@@ -438,8 +441,11 @@ fn parse_pnpm_packages(text: &str, path: &Path) -> Result<Vec<String>, String> {
             if indented {
                 continue;
             }
-            if let Some(rest) = trimmed.strip_prefix("packages:") {
-                if !rest.trim().is_empty() {
+            let Some((key, value)) = trimmed.split_once(':') else {
+                continue;
+            };
+            if unquote_yaml(key) == "packages" {
+                if !value.trim().is_empty() {
                     return Err(format!(
                         "invalid '{}' line {line_no}: only a block list is supported",
                         path.display()
@@ -465,13 +471,7 @@ fn parse_pnpm_packages(text: &str, path: &Path) -> Result<Vec<String>, String> {
             patterns.push(item);
         }
     }
-    if !found_packages {
-        return Err(format!(
-            "invalid '{}': missing packages list",
-            path.display()
-        ));
-    }
-    Ok(patterns)
+    Ok(found_packages.then_some(patterns))
 }
 
 fn strip_yaml_comment(line: &str) -> &str {

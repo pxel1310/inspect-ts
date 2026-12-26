@@ -364,7 +364,7 @@ Engine mapping: `tsc` exit 0 is clean, exit 1 is diagnostics, and exit 2 is diag
 ## Discovery conventions
 
 - A target without workspace declarations is one package when it contains `package.json` and `tsconfig.json`. Its display path is `.`.
-- A workspace root declares members with `package.json` `workspaces` (an array, or an object with a `packages` array) or `pnpm-workspace.yaml` with a `packages:` block list. When both exist, `inspect` uses the union of their patterns.
+- A workspace root declares members with `package.json` `workspaces` (an array, or an object with a `packages` array) or `pnpm-workspace.yaml` with a `packages:` block list. When both declare members, `inspect` uses the union of their patterns. A `pnpm-workspace.yaml` without a `packages:` key, such as one with only install settings, declares no members.
 - Patterns support literal path segments, `*` within one segment, `**` for zero or more segments, and `!pattern` exclusions. Patterns are relative to the target root; absolute patterns and `..` are rejected. An exclusion removes the matching directory and its descendants; `!.` excludes only the workspace root package.
 - Only directories with both `package.json` and `tsconfig.json` are inspected. Manifest symlinks must resolve inside the target root. `node_modules`, `.git`, and hidden directories are skipped. A workspace root is inspected only when a pattern matches it (for example `.`).
 - Packages are inspected in sorted relative-path order.
