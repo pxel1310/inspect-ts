@@ -1,0 +1,12 @@
+# Rust
+/target
+**/*.rs.bk
+
+# OS and editor files
+.DS_Store
+*.swp
+*.swo
+
+# Environment files
+.env
+.env.*
